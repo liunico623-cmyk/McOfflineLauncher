@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="McOfflineLauncher.Tests/McOfflineLauncher.Tests.csproj" />
+  <Project Path="McOfflineLauncher/McOfflineLauncher.csproj" />
+</Solution>
