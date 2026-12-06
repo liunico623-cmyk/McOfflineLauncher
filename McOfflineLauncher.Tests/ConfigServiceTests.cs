@@ -20,74 +20,67 @@ public sealed class ConfigServiceTests : IDisposable
     }
 
     [Fact]
-    public void SaveAndLoad_MovingExeToNewFolder_RemembersSettingsViaUserFallback()
+    public void SaveAndLoad_PersistsStrictlyToExternalConfigFile()
     {
-        string folderA = Path.Combine(_tempRoot, "FolderA");
-        string folderB = Path.Combine(_tempRoot, "FolderB");
-        string userAppData = Path.Combine(_tempRoot, "AppData");
+        string exeDir = Path.Combine(_tempRoot, "LauncherDir");
         string fakeMcDir = Path.Combine(_tempRoot, "RealMc");
-        Directory.CreateDirectory(folderA);
-        Directory.CreateDirectory(folderB);
+        Directory.CreateDirectory(exeDir);
         Directory.CreateDirectory(fakeMcDir);
 
-        // Save in FolderA
-        var svcA = new ConfigService(folderA, userAppData);
-        svcA.Save(new LauncherConfig
+        var svc = new ConfigService(exeDir);
+        svc.Save(new LauncherConfig
         {
             MinecraftDirectory = fakeMcDir,
             SelectedVersion = "1.21-fabric",
             SelectedJavaPath = @"C:\Java21\bin\java.exe",
+            AutoSelectJava = false,
             PlayerName = "Alex",
+            RecentPlayerNames = ["Alex", "Steve"],
             MemoryMb = 4096,
             MemoryOptimization = MemoryOptimizationMode.ZgcLowLatency,
+            CustomJvmArguments = "-XX:+AlwaysPreTouch",
+            UseCustomResolution = true,
+            WindowWidth = 1600,
+            WindowHeight = 900,
+            MinimizeOnLaunch = true,
             VersionIsolation = true,
             UseJavaw = false
         });
 
-        Assert.True(File.Exists(svcA.ConfigFilePath));
-        Assert.True(File.Exists(svcA.UserConfigFilePath));
+        Assert.True(File.Exists(svc.ConfigFilePath));
 
-        // Simulate moving ONLY the .exe to FolderB (no local launcher_config.json in FolderB)
-        var svcB = new ConfigService(folderB, userAppData);
-        Assert.False(File.Exists(svcB.ConfigFilePath));
-
-        var loaded = svcB.Load();
+        var loaded = svc.Load();
         Assert.Equal(fakeMcDir, loaded.MinecraftDirectory);
         Assert.Equal("1.21-fabric", loaded.SelectedVersion);
         Assert.Equal(@"C:\Java21\bin\java.exe", loaded.SelectedJavaPath);
+        Assert.False(loaded.AutoSelectJava);
         Assert.Equal("Alex", loaded.PlayerName);
+        Assert.Equal(["Alex", "Steve"], loaded.RecentPlayerNames);
         Assert.Equal(4096, loaded.MemoryMb);
         Assert.Equal(MemoryOptimizationMode.ZgcLowLatency, loaded.MemoryOptimization);
+        Assert.Equal("-XX:+AlwaysPreTouch", loaded.CustomJvmArguments);
+        Assert.True(loaded.UseCustomResolution);
+        Assert.Equal(1600, loaded.WindowWidth);
+        Assert.Equal(900, loaded.WindowHeight);
+        Assert.True(loaded.MinimizeOnLaunch);
         Assert.True(loaded.VersionIsolation);
         Assert.False(loaded.UseJavaw);
     }
 
     [Fact]
-    public void Load_WhenBothLocalAndUserExist_LoadsNewerOne()
+    public void Load_WithoutLocalConfigFile_ReturnsCleanDefaults()
     {
-        string localDir = Path.Combine(_tempRoot, "LocalDir");
-        string userDir = Path.Combine(_tempRoot, "UserDir");
-        string fakeMcDir = Path.Combine(_tempRoot, "Mc");
-        Directory.CreateDirectory(localDir);
-        Directory.CreateDirectory(userDir);
-        Directory.CreateDirectory(fakeMcDir);
+        string emptyDir = Path.Combine(_tempRoot, "EmptyDir");
+        Directory.CreateDirectory(emptyDir);
 
-        var svc = new ConfigService(localDir, userDir);
-        svc.Save(new LauncherConfig { MinecraftDirectory = fakeMcDir, PlayerName = "OldName", MemoryMb = 2048 });
-
-        // Make user config newer (simulating edits made after moving exe elsewhere and moving back)
-        File.SetLastWriteTimeUtc(svc.ConfigFilePath, DateTime.UtcNow.AddMinutes(-10));
-        File.WriteAllText(svc.UserConfigFilePath, $$"""
-        {
-          "MinecraftDirectory": "{{fakeMcDir.Replace("\\", "\\\\")}}",
-          "PlayerName": "NewerName",
-          "MemoryMb": 4096
-        }
-        """);
-        File.SetLastWriteTimeUtc(svc.UserConfigFilePath, DateTime.UtcNow);
+        var svc = new ConfigService(emptyDir);
+        Assert.False(File.Exists(svc.ConfigFilePath));
 
         var loaded = svc.Load();
-        Assert.Equal("NewerName", loaded.PlayerName);
-        Assert.Equal(4096, loaded.MemoryMb);
+        Assert.Equal("Player", loaded.PlayerName);
+        Assert.Equal(2048, loaded.MemoryMb);
+        Assert.Equal(1280, loaded.WindowWidth);
+        Assert.Equal(720, loaded.WindowHeight);
+        Assert.True(loaded.AutoSelectJava);
     }
 }

@@ -57,7 +57,7 @@ public sealed class GameProcessRunner
     public event Action<string>? LogReceived;
     public event Action<int>? ProcessExited;
 
-    public void Start(LaunchPlan plan, bool useJavaw)
+    public void Start(LaunchPlan plan, bool useJavaw, bool preferHighPerformanceGpu = false)
     {
         lock (_syncRoot)
         {
@@ -78,6 +78,12 @@ public sealed class GameProcessRunner
             RedirectStandardError = true,
             CreateNoWindow = useJavaw
         };
+
+        if (preferHighPerformanceGpu)
+        {
+            // Hint Windows hybrid graphics / GPU drivers to prefer the high-performance GPU
+            psi.Environment["SHIM_MCCOMPAT"] = "0x800000001";
+        }
 
         foreach (string arg in plan.Arguments)
         {

@@ -41,6 +41,24 @@ public static class SystemMemoryHelper
         return gcMem > 0 ? (int)Math.Min(int.MaxValue, gcMem / (1024L * 1024L)) : 8192;
     }
 
+    public static int GetAvailablePhysicalMemoryMb()
+    {
+        try
+        {
+            var status = new MemoryStatusEx { DwLength = (uint)Marshal.SizeOf<MemoryStatusEx>() };
+            if (GlobalMemoryStatusEx(ref status))
+            {
+                return (int)Math.Min(int.MaxValue, status.UllAvailPhys / (1024UL * 1024UL));
+            }
+        }
+        catch
+        {
+            // Fallback below
+        }
+
+        return 0;
+    }
+
     /// <summary>
     /// Computes the memory slider maximum aligned to 512 MB step based on physical RAM.
     /// </summary>

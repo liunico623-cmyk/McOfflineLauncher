@@ -7,19 +7,27 @@
 
 - **现代原生深色界面**
   - 使用 .NET 10 原生 WPF 深色主题（`ThemeMode="Dark"`）搭配深色圆角卡片与扁平按钮，零第三方 UI 依赖。
-  - 可折叠的实时日志面板，支持异步读取 stdout/stderr（UTF-8 优先并兼容旧版系统编码）、批量刷新、行数限制、一键复制与退出码提示。
+  - 可折叠的实时日志面板，支持异步读取 stdout/stderr（UTF-8 优先并兼容旧版系统编码）、批量刷新、行数限制、一键复制、退出码提示，以及**一键打开 `latest.log` 与定位最新崩溃报告**。
+  - 内置专属高清多分辨率程序图标。
 - **自动环境扫描**
-  - **Java 扫描**：自动搜索 `JAVA_HOME`、`PATH`、`Program Files`（Java / Eclipse Adoptium / Zulu / Microsoft）与 `.minecraft\runtime`，显示路径、版本和位数，并支持手动浏览选择。
+  - **Java 扫描与自动选择**：自动搜索 `JAVA_HOME`、`PATH`、`Program Files`（Java / Eclipse Adoptium / Zulu / Microsoft）与 `.minecraft\runtime`，显示路径、版本和位数，支持“随版本自动选择 Java”（切换游戏版本时自动匹配对应 64 位 Java），也支持手动选择或浏览指定。
   - **版本扫描**：按 `versions/<名>/<名>.json` 识别版本（不强制要求同名 `.jar`），兼容原版、Fabric、Forge、NeoForge，并自动读取（含 `inheritsFrom` 继承）所需 Java 版本，在所选 Java 不匹配时提醒。
 - **完整的本地启动参数解析**
   - 标准离线 UUID（UTF-8 `OfflinePlayer:<昵称>` MD5 + UUID v3 / RFC 4122 变体，严格按字节序转换）。
   - 完整支持 `inheritsFrom` 递归合并（含循环与缺失父版本检测）、`rules` 条件求值、`libraries` 去重与 Maven 路径推导、x64 原生库（`natives`）安全解压（防路径穿越、防占用崩溃）、旧版 `virtual`/`map_to_resources` 资源处理。
   - 使用 `ProcessStartInfo.ArgumentList` 安全传参，缺失核心 jar、库或资源索引时列出具体缺失文件并中止启动。
-- **内存与启动配置**
+- **Mod / 资源包 / 光影包管理**
+  - 内置独立“Mod / 资源 / 光影”管理面板，自动随当前所选版本与版本隔离状态切换目录（`mods` / `resourcepacks` / `shaderpacks`）。
+  - 自动读取 Mod 元数据（Fabric `fabric.mod.json`、Forge/NeoForge `mods.toml`、`mcmod.info`）与资源包 `pack.mcmeta` 说明。
+  - 支持一键启用/禁用（安全重命名 `.disabled`）、搜索筛选、按钮多选或直接拖拽添加、安全删除与一键打开目录。
+- **多离线账户快捷切换与启动配置**
+  - 离线昵称框支持直接输入与下拉展开切换，自动记录最近使用过的 **5 个离线名称**（含当前昵称）并实时预览对应离线 UUID。
   - 根据物理内存自适应上限的 `-Xmx` 滑块（步进 512MB）。
   - 内置 **内存优化（GC 回收策略）** 预设：支持自动推荐（Java 21+ 分代 ZGC / Java 25+ 紧凑对象头 + 字符串去重，Java 8–20 经典 G1GC 调优）、手动切换 G1GC / ZGC 或关闭。
   - 支持版本隔离（`versions/<版本>` 作为独立运行目录）与 `javaw.exe` / `java.exe` 切换。
-  - 自动保存配置到 `launcher_config.json`，单实例防重复启动。
+  - **进阶启动设置**：支持自定义额外 JVM 参数（支持引号分词）、自定义游戏窗口分辨率（`--width`/`--height`）、启动游戏后自动最小化启动器（异常退出时自动还原并展开日志）、**使用高性能显卡（优先独立显卡）**，以及**启动前内存优化（安全释放后台闲置工作集内存）**。
+  - **跨区域/非系统盘中文路径兼容**：在非中文 Windows 代码页（如 `Cp1252`）下自动依次通过 NTFS 8.3 短路径、NTFS 目录联接（Junction）与纯 ASCII 临时镜像兜底，避免 Java 命令行与 Fabric `Knot` 加载中文路径时出现 `???` 报错。
+  - 纯外置配置：配置仅保存在 exe 同目录下的 `launcher_config.json`（不向 `%APPDATA%` 写入隐藏存档，删掉该文件即可重置），单实例防重复启动。
 
 ## 系统要求
 

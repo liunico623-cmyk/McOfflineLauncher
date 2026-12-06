@@ -266,4 +266,48 @@ public sealed class LaunchArgumentBuilderTests : IDisposable
         Assert.Contains(plan.MissingFiles, f => f.EndsWith("broken.jar", StringComparison.OrdinalIgnoreCase));
         Assert.Contains(plan.MissingFiles, f => f.EndsWith("missing-idx.json", StringComparison.OrdinalIgnoreCase));
     }
+
+    [Fact]
+    public void Build_CustomJvmArgsAndCustomResolution_AreInjectedSafely()
+    {
+        CreateFile(@"versions\1.20\1.20.jar");
+        CreateFile(@"assets\indexes\5.json", """{"objects":{}}""");
+        CreateFile(@"versions\1.20\1.20.json", """
+        {
+          "id": "1.20",
+          "type": "release",
+          "mainClass": "net.minecraft.client.main.Main",
+          "assets": "5",
+          "arguments": {
+            "jvm": ["-cp", "${classpath}"],
+            "game": ["--username", "${auth_player_name}"]
+          },
+          "libraries": []
+        }
+        """);
+
+        var builder = new LaunchArgumentBuilder();
+        var plan = builder.Build(new LaunchRequest
+        {
+            MinecraftDirectory = _tempMcDir,
+            VersionName = "1.20",
+            PlayerName = "Steve",
+            MemoryMb = 2048,
+            CustomJvmArguments = """-XX:+AlwaysPreTouch -Dcustom.title="My Craft Window" '-Dsingle=ok'""",
+            UseCustomResolution = true,
+            WindowWidth = 1600,
+            WindowHeight = 900,
+            Java = new JavaInfo { JavaExePath = @"C:\Java21\bin\java.exe", MajorVersion = 21, Is64Bit = true }
+        }, Win10X64);
+
+        Assert.Empty(plan.MissingFiles);
+        Assert.Contains("-XX:+AlwaysPreTouch", plan.Arguments);
+        Assert.Contains("-Dcustom.title=My Craft Window", plan.Arguments);
+        Assert.Contains("-Dsingle=ok", plan.Arguments);
+
+        int widthIdx = plan.Arguments.IndexOf("--width");
+        int heightIdx = plan.Arguments.IndexOf("--height");
+        Assert.True(widthIdx >= 0 && plan.Arguments[widthIdx + 1] == "1600");
+        Assert.True(heightIdx >= 0 && plan.Arguments[heightIdx + 1] == "900");
+    }
 }

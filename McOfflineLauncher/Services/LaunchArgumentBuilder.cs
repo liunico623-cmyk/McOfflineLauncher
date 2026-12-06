@@ -103,11 +103,11 @@ public sealed partial class LaunchArgumentBuilder
         }
 
         // 5. Build placeholders dictionary (all 20 required placeholders)
-        // Convert paths that cannot be encoded in the Windows ANSI code page to 8.3 short paths
-        // so OpenJDK's native java.exe argv parser does not corrupt non-ANSI characters (e.g. Chinese paths on Cp1252 Windows).
+        // Ensure every path passed to java.exe is ANSI-safe (8.3 short path -> NTFS junction -> ASCII jar mirror)
+        // so non-ANSI paths (e.g. Chinese folder/jar names on E: drive under Cp1252 Windows) never corrupt into "???".
         string classpathStr = string.Join(
             Path.PathSeparator,
-            plan.ClasspathEntries.Select(WindowsPathHelper.ToJavaSafePath));
+            plan.ClasspathEntries.Select(p => WindowsPathHelper.ToJavaSafeFilePath(p, plan.Warnings)));
         var placeholders = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["auth_player_name"] = request.PlayerName.Trim(),
@@ -120,12 +120,12 @@ public sealed partial class LaunchArgumentBuilder
             ["user_properties"] = "{}",
             ["version_name"] = request.VersionName,
             ["version_type"] = string.IsNullOrWhiteSpace(resolved.Type) ? "release" : resolved.Type,
-            ["game_directory"] = WindowsPathHelper.ToJavaSafePath(gameDir),
-            ["assets_root"] = WindowsPathHelper.ToJavaSafePath(assetsResult.AssetsRoot),
-            ["game_assets"] = WindowsPathHelper.ToJavaSafePath(assetsResult.GameAssetsDirectory),
+            ["game_directory"] = WindowsPathHelper.ToJavaSafeDirectoryPath(gameDir),
+            ["assets_root"] = WindowsPathHelper.ToJavaSafeDirectoryPath(assetsResult.AssetsRoot),
+            ["game_assets"] = WindowsPathHelper.ToJavaSafeDirectoryPath(assetsResult.GameAssetsDirectory),
             ["assets_index_name"] = assetsResult.AssetIndexId,
-            ["natives_directory"] = WindowsPathHelper.ToJavaSafePath(nativeRuntimeDir),
-            ["library_directory"] = WindowsPathHelper.ToJavaSafePath(librariesDir),
+            ["natives_directory"] = WindowsPathHelper.ToJavaSafeDirectoryPath(nativeRuntimeDir),
+            ["library_directory"] = WindowsPathHelper.ToJavaSafeDirectoryPath(librariesDir),
             ["classpath"] = classpathStr,
             ["classpath_separator"] = Path.PathSeparator.ToString(),
             ["launcher_name"] = request.LauncherName,
@@ -156,6 +156,11 @@ public sealed partial class LaunchArgumentBuilder
         {
             jvmArgs.Add("-Dstdout.encoding=UTF-8");
             jvmArgs.Add("-Dstderr.encoding=UTF-8");
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.CustomJvmArguments))
+        {
+            jvmArgs.AddRange(SplitCommandLineArgs(request.CustomJvmArguments));
         }
 
         if (resolved.HasModernArguments && resolved.JvmArguments.Count > 0)
@@ -215,7 +220,78 @@ public sealed partial class LaunchArgumentBuilder
             plan.Arguments.Add(SubstitutePlaceholders(arg, placeholders));
         }
 
+        if (request.UseCustomResolution && request.WindowWidth > 0 && request.WindowHeight > 0)
+        {
+            if (!rawGameArgs.Contains("--width", StringComparer.OrdinalIgnoreCase))
+            {
+                plan.Arguments.Add("--width");
+                plan.Arguments.Add(request.WindowWidth.ToString());
+            }
+
+            if (!rawGameArgs.Contains("--height", StringComparer.OrdinalIgnoreCase))
+            {
+                plan.Arguments.Add("--height");
+                plan.Arguments.Add(request.WindowHeight.ToString());
+            }
+        }
+
         return plan;
+    }
+
+    /// <summary>
+    /// Splits a user-supplied JVM arguments string into discrete tokens while preserving quoted spans.
+    /// </summary>
+    internal static List<string> SplitCommandLineArgs(string input)
+    {
+        var tokens = new List<string>();
+        if (string.IsNullOrWhiteSpace(input))
+        {
+            return tokens;
+        }
+
+        var current = new System.Text.StringBuilder();
+        bool inQuotes = false;
+        char quoteChar = '\0';
+
+        for (int i = 0; i < input.Length; i++)
+        {
+            char c = input[i];
+            if (inQuotes)
+            {
+                if (c == quoteChar)
+                {
+                    inQuotes = false;
+                }
+                else
+                {
+                    current.Append(c);
+                }
+            }
+            else if (c is '"' or '\'')
+            {
+                inQuotes = true;
+                quoteChar = c;
+            }
+            else if (char.IsWhiteSpace(c))
+            {
+                if (current.Length > 0)
+                {
+                    tokens.Add(current.ToString());
+                    current.Clear();
+                }
+            }
+            else
+            {
+                current.Append(c);
+            }
+        }
+
+        if (current.Length > 0)
+        {
+            tokens.Add(current.ToString());
+        }
+
+        return tokens;
     }
 
     internal static (string Path, bool Found) ResolveMainJar(string minecraftDirectory, ResolvedVersion resolved)

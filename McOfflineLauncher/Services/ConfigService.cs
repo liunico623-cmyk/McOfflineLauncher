@@ -11,27 +11,36 @@ public sealed class ConfigService
         PropertyNameCaseInsensitive = true
     };
 
-    private readonly string _localBaseDirectory;
-    private readonly string _userConfigDirectory;
+    private readonly string _baseDirectory;
 
-    public ConfigService(string? localBaseDirectory = null, string? userConfigDirectory = null)
+    public ConfigService(string? baseDirectory = null)
     {
-        _localBaseDirectory = string.IsNullOrWhiteSpace(localBaseDirectory)
+        _baseDirectory = string.IsNullOrWhiteSpace(baseDirectory)
             ? AppContext.BaseDirectory
-            : localBaseDirectory;
-        _userConfigDirectory = string.IsNullOrWhiteSpace(userConfigDirectory)
-            ? Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "McOfflineLauncher")
-            : userConfigDirectory;
+            : baseDirectory;
     }
 
-    public string ConfigFilePath => Path.Combine(_localBaseDirectory, "launcher_config.json");
-    public string UserConfigFilePath => Path.Combine(_userConfigDirectory, "launcher_config.json");
+    public string ConfigFilePath => Path.Combine(_baseDirectory, "launcher_config.json");
 
     public LauncherConfig Load()
     {
-        LauncherConfig config = LoadBestAvailableConfig();
+        LauncherConfig config;
+        try
+        {
+            if (File.Exists(ConfigFilePath))
+            {
+                string json = File.ReadAllText(ConfigFilePath);
+                config = JsonSerializer.Deserialize<LauncherConfig>(json, JsonOptions) ?? new LauncherConfig();
+            }
+            else
+            {
+                config = new LauncherConfig();
+            }
+        }
+        catch
+        {
+            config = new LauncherConfig();
+        }
 
         if (string.IsNullOrWhiteSpace(config.MinecraftDirectory) || !Directory.Exists(config.MinecraftDirectory))
         {
@@ -43,101 +52,40 @@ public sealed class ConfigService
             config.PlayerName = "Player";
         }
 
+        config.RecentPlayerNames = PlayerHistoryHelper.Normalize(config.RecentPlayerNames, config.PlayerName);
+
         if (config.MemoryMb < 512)
         {
             config.MemoryMb = 2048;
         }
 
+        if (config.WindowWidth <= 0)
+        {
+            config.WindowWidth = 1280;
+        }
+
+        if (config.WindowHeight <= 0)
+        {
+            config.WindowHeight = 720;
+        }
+
+        config.CustomJvmArguments ??= string.Empty;
         config.CustomJavaPaths ??= [];
         return config;
     }
 
     public void Save(LauncherConfig config)
     {
-        string json;
         try
         {
-            json = JsonSerializer.Serialize(config, JsonOptions);
-        }
-        catch
-        {
-            return;
-        }
-
-        // 1. Save beside the exe (AppContext.BaseDirectory\launcher_config.json)
-        TryWriteText(ConfigFilePath, json);
-
-        // 2. Also sync to %APPDATA%\McOfflineLauncher\launcher_config.json so moving the single exe
-        //    to another folder (or placing it in a read-only directory) still remembers last settings.
-        if (!string.Equals(ConfigFilePath, UserConfigFilePath, StringComparison.OrdinalIgnoreCase))
-        {
-            TryWriteText(UserConfigFilePath, json);
-        }
-    }
-
-    private LauncherConfig LoadBestAvailableConfig()
-    {
-        bool hasLocal = File.Exists(ConfigFilePath);
-        bool hasUser = File.Exists(UserConfigFilePath);
-
-        // Order candidates by newest modification time so moving the exe to a new folder
-        // (or back to an older folder) always restores the most recent saved settings.
-        var candidates = new List<string>(2);
-        if (hasLocal && hasUser)
-        {
-            DateTime localTime = File.GetLastWriteTimeUtc(ConfigFilePath);
-            DateTime userTime = File.GetLastWriteTimeUtc(UserConfigFilePath);
-            if (localTime >= userTime)
-            {
-                candidates.Add(ConfigFilePath);
-                candidates.Add(UserConfigFilePath);
-            }
-            else
-            {
-                candidates.Add(UserConfigFilePath);
-                candidates.Add(ConfigFilePath);
-            }
-        }
-        else if (hasLocal)
-        {
-            candidates.Add(ConfigFilePath);
-        }
-        else if (hasUser)
-        {
-            candidates.Add(UserConfigFilePath);
-        }
-
-        foreach (string path in candidates)
-        {
-            try
-            {
-                string json = File.ReadAllText(path);
-                var parsed = JsonSerializer.Deserialize<LauncherConfig>(json, JsonOptions);
-                if (parsed is not null)
-                {
-                    return parsed;
-                }
-            }
-            catch
-            {
-                // Try fallback config file if primary is corrupted
-            }
-        }
-
-        return new LauncherConfig();
-    }
-
-    private static void TryWriteText(string filePath, string content)
-    {
-        try
-        {
-            string? dir = Path.GetDirectoryName(filePath);
+            string? dir = Path.GetDirectoryName(ConfigFilePath);
             if (!string.IsNullOrEmpty(dir))
             {
                 Directory.CreateDirectory(dir);
             }
 
-            File.WriteAllText(filePath, content);
+            string json = JsonSerializer.Serialize(config, JsonOptions);
+            File.WriteAllText(ConfigFilePath, json);
         }
         catch
         {

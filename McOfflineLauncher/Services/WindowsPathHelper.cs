@@ -1,4 +1,7 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace McOfflineLauncher.Services;
 
@@ -41,9 +44,7 @@ public static class WindowsPathHelper
 
     /// <summary>
     /// Converts a path containing characters unrepresentable in the current Windows ANSI code page
-    /// (for example, Chinese folder names on a Western European Cp1252 Windows system) into a
-    /// Windows 8.3 short path so java.exe's native CLI launcher does not corrupt it into "???".
-    /// If the path is already representable in the system ANSI code page, returns it unchanged.
+    /// into a Windows 8.3 short path if the volume supports 8.3 names.
     /// </summary>
     public static string ToJavaSafePath(string fullPath)
     {
@@ -52,8 +53,6 @@ public static class WindowsPathHelper
             return fullPath;
         }
 
-        // Walk up to the longest existing file or directory so GetShortPathNameW succeeds
-        // even for paths whose leaf folder (e.g. "natives") hasn't been created yet.
         var trailingSegments = new Stack<string>();
         string? probe = fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
@@ -91,11 +90,135 @@ public static class WindowsPathHelper
     }
 
     /// <summary>
+    /// Ensures a directory path is ANSI-safe for Java argv even on non-system drives (e.g. E: / exFAT)
+    /// where NTFS 8.3 short filenames are disabled:
+    /// 1. Returns original path if already ANSI-safe.
+    /// 2. Tries Windows 8.3 short path.
+    /// 3. Falls back to creating a pure-ASCII NTFS Directory Junction under %TEMP%\McOfflineLauncher\links\.
+    /// </summary>
+    public static string ToJavaSafeDirectoryPath(string fullDirPath)
+    {
+        if (string.IsNullOrWhiteSpace(fullDirPath))
+        {
+            return fullDirPath;
+        }
+
+        string shortCandidate = ToJavaSafePath(fullDirPath);
+        if (CanEncodeInSystemAnsi(shortCandidate))
+        {
+            return shortCandidate;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(fullDirPath);
+            string linksRoot = Path.Combine(Path.GetTempPath(), "McOfflineLauncher", "links");
+            if (!CanEncodeInSystemAnsi(linksRoot))
+            {
+                return shortCandidate;
+            }
+
+            Directory.CreateDirectory(linksRoot);
+            string linkPath = Path.Combine(linksRoot, ComputeShortHash(fullDirPath));
+            if (EnsureDirectoryJunction(linkPath, fullDirPath))
+            {
+                return linkPath;
+            }
+        }
+        catch
+        {
+            // Fallback to shortCandidate
+        }
+
+        return shortCandidate;
+    }
+
+    /// <summary>
+    /// Ensures a JAR / file path is ANSI-safe for Java -cp even on non-system drives without 8.3 names:
+    /// 1. Returns original or 8.3 short path if ANSI-safe.
+    /// 2. If only parent directories have non-ANSI characters (filename is ASCII), links the parent directory via junction.
+    /// 3. If the filename itself contains non-ANSI characters (e.g. "云落生存整合包.jar" on E:), incrementally mirrors
+    ///    that single JAR into a pure-ASCII cache file under %TEMP%\McOfflineLauncher\jars\ so Fabric/Forge/Vanilla
+    ///    never hit InvalidPathException ("Illegal char &lt;?&gt;").
+    /// </summary>
+    public static string ToJavaSafeFilePath(string fullFilePath, List<string>? warnings = null)
+    {
+        if (string.IsNullOrWhiteSpace(fullFilePath))
+        {
+            return fullFilePath;
+        }
+
+        string shortCandidate = ToJavaSafePath(fullFilePath);
+        if (CanEncodeInSystemAnsi(shortCandidate))
+        {
+            return shortCandidate;
+        }
+
+        string fileName = Path.GetFileName(fullFilePath);
+        string? parentDir = Path.GetDirectoryName(fullFilePath);
+
+        // Case A: filename itself is ANSI-safe, only an ancestor folder has non-ANSI characters
+        if (!string.IsNullOrEmpty(parentDir) && CanEncodeInSystemAnsi(fileName))
+        {
+            string safeParent = ToJavaSafeDirectoryPath(parentDir);
+            string combined = Path.Combine(safeParent, fileName);
+            if (CanEncodeInSystemAnsi(combined) && File.Exists(combined))
+            {
+                return combined;
+            }
+        }
+
+        // Case B: filename itself has non-ANSI characters and drive has no 8.3 short names -> mirror to ASCII temp cache
+        if (!File.Exists(fullFilePath))
+        {
+            return shortCandidate;
+        }
+
+        try
+        {
+            string jarsRoot = Path.Combine(Path.GetTempPath(), "McOfflineLauncher", "jars");
+            if (!CanEncodeInSystemAnsi(jarsRoot))
+            {
+                return shortCandidate;
+            }
+
+            Directory.CreateDirectory(jarsRoot);
+            string ext = Path.GetExtension(fullFilePath);
+            if (string.IsNullOrWhiteSpace(ext) || !CanEncodeInSystemAnsi(ext))
+            {
+                ext = ".jar";
+            }
+
+            string cachedPath = Path.Combine(jarsRoot, $"{ComputeShortHash(fullFilePath)}{ext}");
+            var srcInfo = new FileInfo(fullFilePath);
+            bool needCopy = true;
+            if (File.Exists(cachedPath))
+            {
+                var dstInfo = new FileInfo(cachedPath);
+                if (dstInfo.Length == srcInfo.Length &&
+                    dstInfo.LastWriteTimeUtc == srcInfo.LastWriteTimeUtc)
+                {
+                    needCopy = false;
+                }
+            }
+
+            if (needCopy)
+            {
+                File.Copy(fullFilePath, cachedPath, overwrite: true);
+                File.SetLastWriteTimeUtc(cachedPath, srcInfo.LastWriteTimeUtc);
+            }
+
+            warnings?.Add($"检测到非 ANSI 文件路径且目标分区未启用 8.3 短名，已自动映射至兼容路径：{cachedPath}");
+            return cachedPath;
+        }
+        catch
+        {
+            return shortCandidate;
+        }
+    }
+
+    /// <summary>
     /// Returns an ANSI-safe directory for loading native DLLs via OpenJDK's System.load().
-    /// Note: OpenJDK's NativeLibraries.load() calls File.getCanonicalPath() (which expands 8.3 short paths
-    /// back to Unicode) and then converts to the system ANSI code page (sun.jnu.encoding).
-    /// Therefore, when <paramref name="nativesDir"/> cannot be encoded in the system ANSI code page,
-    /// we mirror native DLLs into a pure-ASCII temp directory so LoadLibrary never sees "???".
     /// </summary>
     public static string GetAnsiSafeNativeRuntimeDirectory(string nativesDir)
     {
@@ -104,11 +227,60 @@ public static class WindowsPathHelper
             return nativesDir;
         }
 
-        byte[] hash = System.Security.Cryptography.SHA256.HashData(
-            System.Text.Encoding.UTF8.GetBytes(nativesDir.ToLowerInvariant()));
-        string shortId = Convert.ToHexString(hash)[..12].ToLowerInvariant();
-        string tempFallback = Path.Combine(Path.GetTempPath(), "McOfflineLauncher", "natives", shortId);
-        return CanEncodeInSystemAnsi(tempFallback) ? tempFallback : ToJavaSafePath(nativesDir);
+        string tempFallback = Path.Combine(Path.GetTempPath(), "McOfflineLauncher", "natives", ComputeShortHash(nativesDir));
+        return CanEncodeInSystemAnsi(tempFallback) ? tempFallback : ToJavaSafeDirectoryPath(nativesDir);
+    }
+
+    private static bool EnsureDirectoryJunction(string linkPath, string targetDir)
+    {
+        try
+        {
+            if (Directory.Exists(linkPath))
+            {
+                var info = new DirectoryInfo(linkPath);
+                if (info.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                {
+                    if (string.Equals(info.LinkTarget?.TrimEnd('\\'), targetDir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+
+                    Directory.Delete(linkPath, recursive: false);
+                }
+                else
+                {
+                    return false;
+                }
+            }
+
+            var psi = new ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            psi.ArgumentList.Add("/c");
+            psi.ArgumentList.Add("mklink");
+            psi.ArgumentList.Add("/J");
+            psi.ArgumentList.Add(linkPath);
+            psi.ArgumentList.Add(targetDir);
+
+            using var proc = Process.Start(psi);
+            proc?.WaitForExit(3000);
+            return Directory.Exists(linkPath);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string ComputeShortHash(string text)
+    {
+        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(text.ToLowerInvariant()));
+        return Convert.ToHexString(hash)[..12].ToLowerInvariant();
     }
 
     private static string GetShortPath(string existingPath)

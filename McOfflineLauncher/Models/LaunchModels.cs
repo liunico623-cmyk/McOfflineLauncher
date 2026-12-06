@@ -9,6 +9,10 @@ public sealed class LaunchRequest
     public string PlayerName { get; set; } = "Player";
     public int MemoryMb { get; set; } = 2048;
     public MemoryOptimizationMode MemoryOptimization { get; set; } = MemoryOptimizationMode.Off;
+    public string CustomJvmArguments { get; set; } = string.Empty;
+    public bool UseCustomResolution { get; set; }
+    public int WindowWidth { get; set; } = 1280;
+    public int WindowHeight { get; set; } = 720;
     public bool VersionIsolation { get; set; }
     public string LauncherName { get; set; } = "McOfflineLauncher";
     public string LauncherVersion { get; set; } = "1.0.0";
