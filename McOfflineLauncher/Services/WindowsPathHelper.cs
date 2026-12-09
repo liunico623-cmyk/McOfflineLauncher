@@ -137,7 +137,7 @@ public static class WindowsPathHelper
     /// Ensures a JAR / file path is ANSI-safe for Java -cp even on non-system drives without 8.3 names:
     /// 1. Returns original or 8.3 short path if ANSI-safe.
     /// 2. If only parent directories have non-ANSI characters (filename is ASCII), links the parent directory via junction.
-    /// 3. If the filename itself contains non-ANSI characters (e.g. "云落生存整合包.jar" on E:), incrementally mirrors
+    /// 3. If the filename itself contains non-ANSI characters (e.g. "我的世界.jar" on E:), incrementally mirrors
     ///    that single JAR into a pure-ASCII cache file under %TEMP%\McOfflineLauncher\jars\ so Fabric/Forge/Vanilla
     ///    never hit InvalidPathException ("Illegal char &lt;?&gt;").
     /// </summary>
